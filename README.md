@@ -5,6 +5,9 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
+## Latest Addition: Uptime Board:
+>A simple solution to monitor running services and notify the user if any of the multiple hosted services fails.
+---
 
 ## Overview
 
