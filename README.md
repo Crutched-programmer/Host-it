@@ -5,8 +5,9 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
-## Latest Addition: Uptime Board:
->A simple solution to monitor running services and notify the user if any of the multiple hosted services fails.
+## Latest Addition: PageKeeper:
+>A scheduled webpage archiver. Snapshots your reading list as HTML and clean text, readable offline from any device on the LAN.
+---
 ---
 
 ## Overview
