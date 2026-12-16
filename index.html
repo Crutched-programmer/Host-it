@@ -1104,6 +1104,44 @@
                 port: null,
                 limits: ["STT accuracy varies on noisy input", "Latency on low-RAM machines", "Requires mic and speakers"],
                 future: ["Offline LLM fallback", "Home automation hooks", "Custom wake word training"]
+,
+            {
+                id: 19, name: "Uptime-Board", tag: "sys", tagLabel: "System",
+                desc: "Service watchdog and status page. Polls every Host-it service, graphs downtime, alerts on outages.",
+                tagline: "HTTP service watchdog with latency history, a live status dashboard, and webhook alerts.",
+                stack: ["Python 3", "http.server", "urllib.request", "ThreadPoolExecutor", "JSON"],
+                problem: "Host-it runs many small services unattended. When one crashes or hangs, nothing tells you until you try to use it. NetWatch watches devices and System-monitor watches the host, but nothing watches the services.",
+                features: ["Checks any HTTP endpoint on a fixed interval (default 30s)", "Live status dashboard: green/red, latency, uptime percentage", "Downtime history bars for the last 60 checks per service", "Discord-style webhook alerts on down and recovery", "Add or remove services from the web UI", "JSON API at /api/status for other modules", "History auto-prunes to about 24 hours", "Pure Python stdlib, single file"],
+                usage: `python3 uptime_board.py\n# open http://<host-ip>:5060 and add services\n# other modules read service health from /api/status`,
+                port: "5060",
+                limits: ["HTTP endpoints only, no raw TCP or ICMP checks", "Alerts need an outbound webhook URL", "History capped at about 24h per service"],
+                future: ["TCP and port checks", "Multiple webhook channels", "Weekly uptime digest"]
+            },
+
+            {
+                id: 20, name: "PageKeeper", tag: "files", tagLabel: "Files",
+                desc: "Scheduled webpage archiver. Snapshots your reading list as HTML and clean text, readable offline.",
+                tagline: "Scheduled webpage archiver with HTML and extracted-text snapshots and an offline reading dashboard.",
+                stack: ["Python 3", "http.server", "urllib.request", "html.parser", "JSON"],
+                problem: "Browser bookmarks rot. Articles get edited, paywalled, or deleted, and JS-heavy pages rarely reload the same way twice. ArchiveBox-style tools want Docker, a database and headless Chrome, too much for a 4 GB PC.",
+                features: ["Scheduled fetch rounds (default every 6h) plus a Fetch-all-now button", "Every snapshot saved twice: raw HTML and clean extracted text", "Auto-prunes old snapshots to a fixed number per page", "LAN dashboard with per-page status, size, latency and errors", "Read the latest HTML or text of any page from any device", "Add or remove pages from the web UI", "JSON API at /api/pages", "Zero pip installs"],
+                usage: `python3 pagekeeper.py\n# open http://<host-ip>:5500, add pages, read snapshots`,
+                port: "5500",
+                limits: ["5 MB cap per page", "No JS rendering, static HTML only", "Text extraction is heuristic, not reader-mode quality"],
+                future: ["PDF snapshots", "Full-text search across snapshots", "EPUB export"]
+            },
+
+            {
+                id: 21, name: "AdGate", tag: "lan", tagLabel: "Network",
+                desc: "LAN-wide DNS ad blocker. Point your router's DNS at it and ads vanish on every device.",
+                tagline: "Network-wide ad and tracker blocking via a stdlib-only DNS server with a live stats dashboard.",
+                stack: ["Python 3", "socket", "socketserver", "http.server", "StevenBlack hosts"],
+                problem: "Ad blockers are per-device and per-browser. Phones, TVs and consoles have none. AdGate turns the Host-it box into the network's DNS server and filters every device at once, with no clients to install.",
+                features: ["Network-wide blocking for every device using the host as DNS", "Auto-downloaded StevenBlack blocklist with weekly refresh", "Suffix matching plus allowlist overrides", "In-memory answer cache honoring real TTLs", "Live dashboard: query, block and cache stats, top blocked domains", "Allowlist entries added from the dashboard", "Zero deps beyond Python stdlib"],
+                usage: `sudo python3 adgate.py\n# point router DHCP DNS at the Host-it box, then:\ndig @192.168.1.10 doubleclick.net   # -> 0.0.0.0\ndig @192.168.1.10 example.com       # -> real answer\ncurl http://192.168.1.10:8053/      # dashboard`,
+                port: "53 UDP / 8053",
+                limits: ["UDP only, huge DNS answers (rare) fall back to SERVFAIL", "Hardcoded DNS or DoH on a device bypasses it", "Whole-domain blocking, no path-level rules", "Cache and live stats reset on restart"],
+                future: ["DoH/DoT upstream support", "Per-device query log", "Custom block rules UI", "Packaged systemd unit"]
             }
         ];
 

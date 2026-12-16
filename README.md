@@ -5,8 +5,8 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
-## Latest Addition: PageKeeper:
->A scheduled webpage archiver. Snapshots your reading list as HTML and clean text, readable offline from any device on the LAN.
+## Latest Addition: AdGate:
+>A LAN-wide DNS ad blocker. Point your router's DNS at the Host-it box and ads and trackers vanish on every device: phones, TVs, consoles, laptops. No clients to install.
 ---
 ---
 
