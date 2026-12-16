@@ -13,6 +13,7 @@ Ad blockers are per-device and per-browser. Phones, smart TVs, consoles and IoT 
 - Suffix matching, so blocking `doubleclick.net` also blocks `stats.doubleclick.net`
 - Allowlist overrides for false positives, editable from the dashboard or from a text file
 - In-memory answer cache that honors real TTLs (capped), so repeat queries never leave the box
+- TCP fallback on the same port: oversized replies (huge TXT/HTTPS records) are served over DNS-over-TCP instead of failing
 - Live web dashboard: total, blocked, cached and failed query counts, top blocked domains, uptime
 - Add allowlist entries and flush the cache from the dashboard
 - Stats survive restarts via a JSON state file
@@ -22,7 +23,7 @@ Ad blockers are per-device and per-browser. Phones, smart TVs, consoles and IoT 
 
 - Python 3.8+ (standard library only: `socket`, `socketserver`, `http.server`, `struct`, `json`, `urllib`)
 - StevenBlack unified hosts blocklist (~150k domains, plain text)
-- UDP DNS on port 53, dashboard HTTP on port 8053
+- DNS on port 53 (UDP with TCP fallback), dashboard HTTP on port 8053
 
 ## Requirements
 
@@ -41,7 +42,7 @@ Save as `adgate.py`:
 """
 AdGate - LAN-wide DNS ad blocker for Host-it.
 Stdlib only. Python 3.8+.
-DNS on :53 (UDP), dashboard on :8053.
+DNS on :53 (UDP + TCP), dashboard on :8053.
 """
 
 import json
@@ -199,49 +200,86 @@ def forward_upstream(data, qname, qtype):
 class DNSHandler(socketserver.BaseRequestHandler):
     def handle(self):
         data, sock = self.request
-        try:
-            if len(data) < 12:
-                return
-            if struct.unpack_from("!H", data, 2)[0] & 0x8000:
-                return                                # a response, not a query
-            if struct.unpack_from("!H", data, 4)[0] < 1:
-                return
-            qname, off = read_name(data, 12)
-            if off + 4 > len(data):
-                return
-            qtype, _qclass = struct.unpack_from("!HH", data, off)
-            question = data[12:off + 4]               # raw question section, echoed back as-is
-        except Exception:
-            return
-        qname = qname.rstrip(".")
-        with stats_lock:
-            stats["total"] += 1
+        reply = process_query(data)
+        if reply is not None:
+            try:
+                sock.sendto(reply, self.client_address)
+            except OSError:
+                pass
 
-        if is_blocked(qname):
-            with stats_lock:
-                stats["blocked"] += 1
-            top_blocked[qname.lower()] += 1
-            reply = build_blocked(data[:2], question, qtype)
-        else:
-            payload, was_cached = forward_upstream(data, qname, qtype)
-            if payload is None:
-                with stats_lock:
-                    stats["failed"] += 1
-                reply = data[:2] + struct.pack("!HHHHHH", 0x8182, 1, 0, 0, 0, 0) + question
-            else:
-                if was_cached:
-                    with stats_lock:
-                        stats["cached"] += 1
-                reply = data[:2] + payload
-        try:
-            sock.sendto(reply, self.client_address)
-        except OSError:
-            pass
+
+def process_query(data):
+    """Parse a raw DNS query, apply blocking/cache/upstream, return reply bytes (or None)."""
+    try:
+        if len(data) < 12:
+            return None
+        if struct.unpack_from("!H", data, 2)[0] & 0x8000:
+            return None                            # a response, not a query
+        if struct.unpack_from("!H", data, 4)[0] < 1:
+            return None
+        qname, off = read_name(data, 12)
+        if off + 4 > len(data):
+            return None
+        qtype, _qclass = struct.unpack_from("!HH", data, off)
+        question = data[12:off + 4]                # raw question section, echoed back as-is
+    except Exception:
+        return None
+    qname = qname.rstrip(".")
+    with stats_lock:
+        stats["total"] += 1
+
+    if is_blocked(qname):
+        with stats_lock:
+            stats["blocked"] += 1
+        top_blocked[qname.lower()] += 1
+        return build_blocked(data[:2], question, qtype)
+    payload, was_cached = forward_upstream(data, qname, qtype)
+    if payload is None:
+        with stats_lock:
+            stats["failed"] += 1
+        return data[:2] + struct.pack("!HHHHHH", 0x8182, 1, 0, 0, 0, 0) + question
+    if was_cached:
+        with stats_lock:
+            stats["cached"] += 1
+    return data[:2] + payload
 
 
 class DNSServer(socketserver.ThreadingUDPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+
+class DNSTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class TCPDNSHandler(socketserver.BaseRequestHandler):
+    """DNS-over-TCP: 2-byte length-prefixed queries, same processing as UDP."""
+    def handle(self):
+        try:
+            header = b""
+            while len(header) < 2:
+                chunk = self.request.recv(2 - len(header))
+                if not chunk:
+                    return
+                header += chunk
+            (length,) = struct.unpack("!H", header)
+            data = b""
+            while len(data) < length:
+                chunk = self.request.recv(length - len(data))
+                if not chunk:
+                    return
+                data += chunk
+        except OSError:
+            return
+        reply = process_query(data)
+        if reply is None or len(reply) > 0xFFFF:
+            return
+        try:
+            self.request.sendall(struct.pack("!H", len(reply)) + reply)
+        except OSError:
+            pass
 
 
 # --------------------------- Blocklist ----------------------------
@@ -447,7 +485,9 @@ def main():
     print(f"[adgate] dashboard on http://{WEB_HOST}:{WEB_PORT}")
 
     dns = DNSServer((DNS_HOST, DNS_PORT), DNSHandler)
-    print(f"[adgate] DNS listening on {DNS_HOST}:{DNS_PORT} (upstream {UPSTREAM_DNS})")
+    tcp = DNSTCPServer((DNS_HOST, DNS_PORT), TCPDNSHandler)
+    threading.Thread(target=tcp.serve_forever, daemon=True).start()
+    print(f"[adgate] DNS listening on {DNS_HOST}:{DNS_PORT} (UDP+TCP, upstream {UPSTREAM_DNS})")
     try:
         dns.serve_forever()
     except KeyboardInterrupt:
@@ -472,7 +512,11 @@ sudo mkdir -p /etc/systemd/resolved.conf.d
 printf '[Resolve]\nDNSStubListener=no\n' | sudo tee /etc/systemd/resolved.conf.d/no-stub.conf
 sudo systemctl restart systemd-resolved
 
-# 3. run it (port 53 needs root)
+# 3. open both DNS ports in the firewall (TCP is the fallback path)
+sudo ufw allow 53/udp
+sudo ufw allow 53/tcp
+
+# 4. run it (port 53 needs root)
 sudo python3 adgate.py
 ```
 
@@ -506,6 +550,7 @@ On WSL2: it works for the WSL host itself, but LAN devices cannot reach it becau
 ```bash
 dig @192.168.1.10 doubleclick.net     # -> 0.0.0.0 (blocked)
 dig @192.168.1.10 example.com         # -> real answer (forwarded)
+dig +tcp @192.168.1.10 example.com    # same over TCP (fallback path)
 curl http://192.168.1.10:8053/        # dashboard
 curl http://192.168.1.10:8053/stats   # stats as JSON
 ```
@@ -527,7 +572,7 @@ All at the top of `adgate.py`:
 
 ## Limitations
 
-- UDP only. A DNS reply larger than one UDP packet (rare: some huge TXT/HTTPS records) gets a SERVFAIL, because there is no TCP fallback.
+- Oversized replies now fall back to DNS-over-TCP on the same port, but a firewall that blocks TCP 53 removes that fallback for clients that need it.
 - Any device with a hardcoded DNS (manual `8.8.8.8`) or with DNS-over-HTTPS enabled (Firefox, some phones) bypasses AdGate entirely. Router-level DoH forcing is the only complete fix and is out of scope.
 - Whole-domain blocking only. A domain serving both ads and content (some CDNs) must be allowlisted, which unblocks everything on it.
 - No DNSSEC validation; upstream answers are passed through as-is.

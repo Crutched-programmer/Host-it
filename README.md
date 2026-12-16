@@ -5,8 +5,8 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
-## Latest Addition: AdGate:
->A LAN-wide DNS ad blocker. Point your router's DNS at the Host-it box and ads and trackers vanish on every device: phones, TVs, consoles, laptops. No clients to install.
+## Latest Addition: WakeNode:
+>A Wake-on-LAN power manager. Register your machines once, then wake any of them from a dashboard or one CLI command, without leaving your desk.
 ---
 ---
 

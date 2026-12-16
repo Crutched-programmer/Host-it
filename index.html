@@ -1137,11 +1137,24 @@
                 tagline: "Network-wide ad and tracker blocking via a stdlib-only DNS server with a live stats dashboard.",
                 stack: ["Python 3", "socket", "socketserver", "http.server", "StevenBlack hosts"],
                 problem: "Ad blockers are per-device and per-browser. Phones, TVs and consoles have none. AdGate turns the Host-it box into the network's DNS server and filters every device at once, with no clients to install.",
-                features: ["Network-wide blocking for every device using the host as DNS", "Auto-downloaded StevenBlack blocklist with weekly refresh", "Suffix matching plus allowlist overrides", "In-memory answer cache honoring real TTLs", "Live dashboard: query, block and cache stats, top blocked domains", "Allowlist entries added from the dashboard", "Zero deps beyond Python stdlib"],
+                features: ["Network-wide blocking for every device using the host as DNS", "Auto-downloaded StevenBlack blocklist with weekly refresh", "Suffix matching plus allowlist overrides", "In-memory answer cache honoring real TTLs", "Live dashboard: query, block and cache stats, top blocked domains", "Allowlist entries added from the dashboard", "TCP fallback for oversized DNS replies", "Zero deps beyond Python stdlib"],
                 usage: `sudo python3 adgate.py\n# point router DHCP DNS at the Host-it box, then:\ndig @192.168.1.10 doubleclick.net   # -> 0.0.0.0\ndig @192.168.1.10 example.com       # -> real answer\ncurl http://192.168.1.10:8053/      # dashboard`,
                 port: "53 UDP / 8053",
-                limits: ["UDP only, huge DNS answers (rare) fall back to SERVFAIL", "Hardcoded DNS or DoH on a device bypasses it", "Whole-domain blocking, no path-level rules", "Cache and live stats reset on restart"],
+                limits: ["TCP fallback needs TCP 53 open on the host firewall", "Hardcoded DNS or DoH on a device bypasses it", "Whole-domain blocking, no path-level rules", "Cache and live stats reset on restart"],
                 future: ["DoH/DoT upstream support", "Per-device query log", "Custom block rules UI", "Packaged systemd unit"]
+            },
+
+            {
+                id: 22, name: "WakeNode", tag: "hw", tagLabel: "Hardware",
+                desc: "Wake-on-LAN power manager. Wake any machine on the LAN from a dashboard or one CLI command.",
+                tagline: "Wake-on-LAN device registry with magic-packet waking, cached ping status and a one-click dashboard.",
+                stack: ["Python 3", "http.server", "socket", "subprocess ping", "JSON"],
+                problem: "Host-it is built on hardware that gets switched off to save power, and nothing turns a machine back on. Uptime-Board can tell you a service is down because its host is off; it cannot press the power button. WakeNode keeps a registry of your machines and fires wake-on-LAN magic packets from the dashboard or CLI.",
+                features: ["One-click wake from the LAN dashboard", "CLI: wake by name or raw MAC, works without the dashboard", "Persistent registry of name, MAC, IP and note (JSON)", "Magic packets to broadcast and the device's IP", "Cached ping status: up, down or ? per device", "Add and remove devices from the web UI", "JSON API at /api/devices", "Zero deps beyond Python stdlib"],
+                usage: `python3 wakenode.py serve\n# open http://<host-ip>:5600 and add machines\npython3 wakenode.py wake oldpc\npython3 wakenode.py list`,
+                port: "5600",
+                limits: ["Wake only: no shutdown or suspend", "Targets need Wake-on-LAN enabled in BIOS/UEFI", "Same subnet only: magic packets do not route", "Devices that drop ICMP show ? even when up"],
+                future: ["SSH shutdown and suspend actions", "Scheduled wake and sleep windows", "MAC auto-discovery via ARP"]
             }
         ];
 
