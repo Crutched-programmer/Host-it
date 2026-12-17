@@ -1155,6 +1155,18 @@
                 port: "5600",
                 limits: ["Wake only: no shutdown or suspend", "Targets need Wake-on-LAN enabled in BIOS/UEFI", "Same subnet only: magic packets do not route", "Devices that drop ICMP show ? even when up"],
                 future: ["SSH shutdown and suspend actions", "Scheduled wake and sleep windows", "MAC auto-discovery via ARP"]
+,
+            {
+                id: 23, name: "JobDeck", tag: "sys", tagLabel: "System",
+                desc: "Scheduled command runner with a web dashboard. Cron for people who don't edit crontabs.",
+                tagline: "Interval and daily job scheduler with run history, per-run logs, timeouts and a LAN dashboard.",
+                stack: ["Python 3", "http.server", "subprocess", "threading", "JSON"],
+                problem: "Host-it's automation eventually means running commands on a schedule, and raw crontab on a headless old PC is opaque: no history, no logs, no way to see what ran or failed. JobDeck manages scheduled shell jobs from any device on the LAN.",
+                features: ["Interval and daily (HH:MM) schedules", "Run now, enable/disable and delete jobs from the web UI", "Run history per job: timestamp, exit code, duration", "Per-run log files on disk, auto-pruned", "Overlapping-run guard: a job never runs twice at once", "Timeouts kill runaway commands", "JSON API at /api/jobs for other modules", "Pure Python stdlib, single file"],
+                usage: `python3 jobdeck.py\n# open http://<host-ip>:5070 and add a job\n# other modules read job state from /api/jobs`,
+                port: "5070",
+                limits: ["Shell commands only, no dependency chains or retries", "A timed-out shell's child processes may survive", "Schedule resolution is 20s", "Runs as the user running JobDeck, no per-job user separation"],
+                future: ["Retry with backoff", "Job chaining and failure hooks", "Webhook alerts on failure"]
             }
         ];
 
