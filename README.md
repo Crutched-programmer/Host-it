@@ -5,8 +5,8 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
-## Latest Addition: WakeNode:
->A Wake-on-LAN power manager. Register your machines once, then wake any of them from a dashboard or one CLI command, without leaving your desk.
+## Latest Addition: JobDeck:
+>A scheduled command runner with a web dashboard. Interval and daily jobs, run history, per-run logs and timeouts, managed from any device on the LAN.
 ---
 ---
 
