@@ -1,126 +1,372 @@
 # System-Monitor
 
-> Lightweight daemon that logs system metrics (CPU, memory, disk) to a JSON file every minute.
+> Lightweight daemon that logs system metrics (CPU, memory, disk) as JSON Lines every minute, with automatic log rotation.
 
 ## The Problem It Solves
 
-On low-spec hardware (old PCs with 4GB RAM), you need a simple way to track system health over time without bloated monitoring tools. System-monitor collects essential metrics and writes them locally so you can query usage patterns, detect issues, or trigger alerts based on thresholds.
+On low-spec hardware (old PCs with 4GB RAM), you need a simple way to track system health over time without bloated monitoring tools. System-monitor collects essential metrics and writes them locally so you can query usage patterns, detect issues, or correlate them with what other Host-it modules were doing. This version adds automatic log rotation: samples older than a retention window are dropped and the log has a hard size cap, so a machine left running for months no longer accumulates an unbounded file.
 
 ## Features
 
-* Collects CPU usage, memory utilization, and disk space
-* Writes metrics to a JSON log file (one entry per minute)
-* Runs as a daemonized background process
-* Lightweight—uses minimal CPU and memory
-* No external dependencies beyond Python stdlib
-* Includes a simple query tool to view historical data
+- Collects CPU usage, memory utilization, and disk space
+- Writes metrics as JSON Lines (one sample per line, one per minute)
+- Automatic rotation: samples older than `RETENTION_DAYS` (default 7) are pruned every hour
+- Hard size cap: if the log passes `MAX_LOG_BYTES` (default 50 MB), the oldest half is dropped
+- Rotation runs inside the daemon loop and can also be triggered manually
+- Atomic log rewrites (temp file + rename) so a crash never truncates the log
+- Runs as a daemonized background process with a PID file
+- No external dependencies beyond Python stdlib + psutil
+- Query tool to view historical data (`--lines`, `--since`)
 
 ## Tech Stack
 
-* Python 3.7+
-* psutil (system metrics)
-* JSON (log storage)
+- Python 3.7+
+- psutil (system metrics)
+- JSON Lines (log storage), atomic file rewrites for rotation
 
 ## Requirements
 
-* Linux or WSL
-* Python 3.7+
-* psutil: `pip install psutil`
+```bash
+python3 --version      # needs 3.7 or newer
+pip install psutil
+```
 
-## Install & Run
+Linux or WSL. No ports needed; the daemon only writes files.
+
+## Code
+
+Save as `System-monitor.py`:
+
+```python
+#!/usr/bin/env python3
+"""
+System-monitor - lightweight metrics daemon for Host-it.
+
+Logs CPU, memory and disk usage as JSON Lines every INTERVAL seconds,
+with automatic log rotation (age-based retention plus a hard size cap).
+
+Usage:
+    python3 System-monitor.py start
+    python3 System-monitor.py status
+    python3 System-monitor.py stop
+    python3 System-monitor.py view --lines 20
+    python3 System-monitor.py view --since 2026-12-19
+    python3 System-monitor.py prune
+"""
+
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+from datetime import datetime, timedelta
+
+try:
+    import psutil
+except ImportError:
+    sys.exit("psutil is required: pip install psutil")
+
+# ---------------------- Things to customize ----------------------
+
+NAME = "System-monitor"
+DATA_DIR = os.path.expanduser("~/.System-monitor")
+LOG_FILE = os.path.join(DATA_DIR, "metrics.jsonl")
+PID_FILE = os.path.join(DATA_DIR, NAME + ".pid")
+INTERVAL = 60                      # seconds between samples
+RETENTION_DAYS = 7                 # drop samples older than this
+MAX_LOG_BYTES = 50 * 1024 * 1024   # hard cap; oldest half is dropped
+PRUNE_EVERY = 3600                 # rotation check interval, seconds
+
+# -----------------------------------------------------------------
+
+_running = True
+
+
+def collect_metrics():
+    vm = psutil.virtual_memory()
+    du = psutil.disk_usage("/")
+    return {
+        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        "cpu_percent": psutil.cpu_percent(interval=1),
+        "memory_percent": round(vm.percent, 1),
+        "disk_percent": round(du.percent, 1),
+        "disk_free_gb": round(du.free / (1024 ** 3), 2),
+    }
+
+
+def _ts(line):
+    """Timestamp of a JSONL line, or '' if the line is unparsable."""
+    try:
+        return json.loads(line).get("timestamp", "") or ""
+    except ValueError:
+        return ""
+
+
+def prune():
+    """Rotation pass: drop samples older than RETENTION_DAYS; if the
+    remaining data is still over MAX_LOG_BYTES, keep the newest half."""
+    try:
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return
+    if not lines:
+        return
+    cutoff = (datetime.now() - timedelta(days=RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
+    kept = [ln for ln in lines if _ts(ln) >= cutoff]
+    if sum(len(ln) for ln in kept) > MAX_LOG_BYTES:
+        kept = kept[len(kept) // 2:]   # hard cap: keep the newest half
+    if len(kept) == len(lines):
+        return
+    tmp = LOG_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.writelines(kept)
+    os.replace(tmp, LOG_FILE)
+
+
+def is_running():
+    try:
+        with open(PID_FILE) as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def _stop(signum, frame):
+    global _running
+    _running = False
+
+
+def daemonize():
+    if os.fork():
+        sys.exit(0)
+    os.setsid()
+    if os.fork():
+        sys.exit(0)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    devnull = os.open(os.devnull, os.O_RDWR)
+    os.dup2(devnull, 0)
+    os.dup2(devnull, 1)
+    os.dup2(devnull, 2)
+
+
+def run_loop():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    with open(PID_FILE, "w") as f:
+        f.write(str(os.getpid()))
+    last_prune = 0.0
+    try:
+        while _running:
+            sample = collect_metrics()
+            with open(LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(sample) + "\n")
+            now = time.time()
+            if now - last_prune > PRUNE_EVERY:
+                prune()
+                last_prune = now
+            # sleep in 1s steps so SIGTERM ends the daemon quickly
+            for _ in range(INTERVAL):
+                if not _running:
+                    break
+                time.sleep(1)
+    finally:
+        if is_running() == os.getpid():
+            try:
+                os.remove(PID_FILE)
+            except OSError:
+                pass
+
+
+def start():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    pid = is_running()
+    if pid:
+        print("Already running (PID %d)." % pid)
+        return
+    print("Starting in background. Log: %s" % LOG_FILE)
+    daemonize()
+    run_loop()
+
+
+def stop():
+    pid = is_running()
+    if not pid:
+        print("Not running.")
+        return
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+            time.sleep(0.1)
+        except OSError:
+            print("Stopped (PID %d)." % pid)
+            return
+    print("Sent SIGTERM to PID %d; it may still be finishing." % pid)
+
+
+def status():
+    pid = is_running()
+    if not pid:
+        print("Not running.")
+        return
+    try:
+        size_mb = os.path.getsize(LOG_FILE) / (1024 * 1024)
+        print("Running (PID %d). Log: %s (%.1f MB)" % (pid, LOG_FILE, size_mb))
+    except OSError:
+        print("Running (PID %d)." % pid)
+
+
+def view(limit, since):
+    try:
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        sys.exit("No log yet. Start the daemon first: python3 %s.py start" % NAME)
+    if since:
+        lines = [ln for ln in lines if _ts(ln) >= since]
+    for ln in lines[-limit:]:
+        try:
+            s = json.loads(ln)
+        except ValueError:
+            continue
+        print("%s  CPU %5.1f%%  MEM %5.1f%%  DISK %5.1f%%  free %.1f GB" % (
+            s.get("timestamp", "?"), s.get("cpu_percent", 0),
+            s.get("memory_percent", 0), s.get("disk_percent", 0),
+            s.get("disk_free_gb", 0)))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="System-monitor: lightweight metrics daemon with log rotation")
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("start", help="start the daemon in the background")
+    sub.add_parser("stop", help="stop the daemon")
+    sub.add_parser("status", help="show whether the daemon is running")
+    sub.add_parser("prune", help="run a rotation pass now")
+    v = sub.add_parser("view", help="show recent samples")
+    v.add_argument("--lines", type=int, default=50,
+                   help="how many samples to show (default 50)")
+    v.add_argument("--since", default=None,
+                   help="only samples from this date or timestamp, e.g. 2026-12-19")
+    args = parser.parse_args()
+    if args.command == "start":
+        start()
+    elif args.command == "stop":
+        stop()
+    elif args.command == "status":
+        status()
+    elif args.command == "prune":
+        prune()
+        print("Rotation pass done.")
+    elif args.command == "view":
+        view(max(1, args.lines), args.since)
+    else:
+        parser.print_help()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+## Install and run
 
 ```bash
 # Clone or download the project
-git clone https://github.com/yourusername/System-monitor
-cd System-monitor
+git clone https://github.com/Crutched-programmer/Host-it.git
+cd Host-it
 
 # Install dependencies
 pip install psutil
 
 # Start the daemon
-python System-monitor.py start
+python3 System-monitor.py start
 
 # Check status
-python System-monitor.py status
-
-# Stop the daemon
-python System-monitor.py stop
+python3 System-monitor.py status
 
 # View recent metrics
-python System-monitor.py view --lines 10
+python3 System-monitor.py view --lines 10
+
+# Stop the daemon
+python3 System-monitor.py stop
 ```
 
 ## Usage
 
 **Start monitoring:**
+
 ```bash
-python System-monitor.py start
+python3 System-monitor.py start
 ```
 
 **View the last 10 log entries:**
+
 ```bash
-python System-monitor.py view --lines 10
+python3 System-monitor.py view --lines 10
 ```
 
-**View all metrics from today:**
+**View all metrics from a given day:**
+
 ```bash
-python System-monitor.py view --since "2026-04-01"
+python3 System-monitor.py view --since "2026-12-19"
 ```
 
-**Check if daemon is running:**
+**Run a rotation pass manually (e.g. from cron):**
+
 ```bash
-python System-monitor.py status
+python3 System-monitor.py prune
+```
+
+**Check if the daemon is running:**
+
+```bash
+python3 System-monitor.py status
 ```
 
 **Stop the daemon:**
+
 ```bash
-python System-monitor.py stop
+python3 System-monitor.py stop
 ```
 
 ## How It Works
 
-System-monitor uses Python's `psutil` library to read system metrics every 60 seconds. Each metric snapshot is appended to `~/.System-monitor/metrics.json` with a timestamp. The daemon runs in the background using a simple PID file for process tracking.
+System-monitor uses psutil to read system metrics every INTERVAL seconds and appends one JSON line per sample to `~/.System-monitor/metrics.jsonl`. Every hour the daemon runs a rotation pass: samples older than RETENTION_DAYS are dropped, and if the remaining data is still over MAX_LOG_BYTES the oldest half is discarded. Rewrites go to a temp file first and are moved into place with `os.replace`, so the log is never half-written. The daemon runs in the background via a double fork and tracks itself with a PID file.
 
-The JSON structure is minimal:
+Sample line:
+
 ```json
-{
-  "timestamp": "2026-04-01T14:32:15",
-  "cpu_percent": 12.5,
-  "memory_percent": 45.3,
-  "disk_percent": 78.2,
-  "disk_free_gb": 15.4
-}
+{"timestamp": "2026-12-20T14:32:15", "cpu_percent": 12.5, "memory_percent": 45.3, "disk_percent": 78.2, "disk_free_gb": 15.4}
 ```
 
-## Customization
+## Things to Customize
 
-**Change the interval:** Edit the `INTERVAL` variable in `System-monitor.py` (default is 60 seconds).
-
-**Change the log location:** Modify `LOG_DIR` to point to a different directory.
-
-**Add more metrics:** Import additional functions from `psutil` (e.g., network stats, process counts) and add them to the `collect_metrics()` function.
-
-**Set threshold alerts:** Create a wrapper script that reads `metrics.json` and sends alerts when CPU or memory exceed thresholds.
+- `INTERVAL`: seconds between samples (default 60)
+- `RETENTION_DAYS`: samples older than this are pruned (default 7)
+- `MAX_LOG_BYTES`: hard size cap, oldest half dropped when exceeded (default 50 MB)
+- `PRUNE_EVERY`: how often the rotation check runs (default hourly)
+- `DATA_DIR` / `LOG_FILE`: where data lives (default `~/.System-monitor/`)
+- Add more metrics in `collect_metrics()` from psutil (network I/O, process counts, temperatures)
 
 ## Limitations
 
-* Does not track per-process metrics (only system-wide stats)
-* No built-in data rotation (log file grows indefinitely)
-* Timestamps use local system time (no timezone handling)
-* No authentication or access control
-
-## Future Improvements
-
-* Implement log rotation (keep only 7 days of data)
-* Add webhook support to send alerts to a Discord or Telegram bot
-* Create a simple web dashboard to visualize trends
-* Support exporting metrics to CSV or InfluxDB format
-* Add configurable threshold alerts with cooldown periods
+- Does not track per-process metrics (only system-wide stats)
+- Rotation is age- and size-based only: no min/max/average rollups; once pruned, data is gone
+- Timestamps use local system time (no timezone handling)
+- No authentication or access control (CLI only, no network surface)
+- The hard cap drops the oldest half in one step; if half the cap is still over the limit, the next hourly pass trims again
+- Corrupt or unparsable lines are dropped on the next rotation pass
 
 ## Notes
 
-* The daemon writes a PID file to `~/.System-monitor/System-monitor.pid` to track the running process.
-* Metrics are stored in `~/.System-monitor/metrics.json`.
-* The first run creates the `~/.System-monitor/` directory automatically.
-* Run `python System-monitor.py view` without arguments to see the last 50 entries.
-* For production use, consider adding the start command to a cron job or systemd timer.
+- Migration from the previous version: the old `~/.System-monitor/metrics.json` (a single JSON array) is no longer read. Delete it to free space; new data goes to `metrics.jsonl`.
+- The daemon writes a PID file to `~/.System-monitor/System-monitor.pid`.
+- The first sample after start can show CPU near 0; psutil needs one interval to compute usage.
+- `view --since` accepts a date (`2026-12-19`) or a full timestamp.
+- For production use, add the start command to a cron `@reboot` line or a systemd unit.
