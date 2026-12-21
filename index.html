@@ -1104,7 +1104,7 @@
                 port: null,
                 limits: ["STT accuracy varies on noisy input", "Latency on low-RAM machines", "Requires mic and speakers"],
                 future: ["Offline LLM fallback", "Home automation hooks", "Custom wake word training"]
-,
+            },
             {
                 id: 19, name: "Uptime-Board", tag: "sys", tagLabel: "System",
                 desc: "Service watchdog and status page. Polls every Host-it service, graphs downtime, alerts on outages.",
@@ -1155,7 +1155,7 @@
                 port: "5600",
                 limits: ["Wake only: no shutdown or suspend", "Targets need Wake-on-LAN enabled in BIOS/UEFI", "Same subnet only: magic packets do not route", "Devices that drop ICMP show ? even when up"],
                 future: ["SSH shutdown and suspend actions", "Scheduled wake and sleep windows", "MAC auto-discovery via ARP"]
-,
+            },
             {
                 id: 23, name: "JobDeck", tag: "sys", tagLabel: "System",
                 desc: "Scheduled command runner with a web dashboard. Cron for people who don't edit crontabs.",
@@ -1167,6 +1167,19 @@
                 port: "5070",
                 limits: ["Shell commands only, no dependency chains or retries", "A timed-out shell's child processes may survive", "Schedule resolution is 20s", "Runs as the user running JobDeck, no per-job user separation"],
                 future: ["Retry with backoff", "Job chaining and failure hooks", "Webhook alerts on failure"]
+            },
+
+            {
+                id: 24, name: "NetPace", tag: "lan", tagLabel: "Network",
+                desc: "LAN bandwidth speed test. Latency, download and upload from any device's browser or one CLI command.",
+                tagline: "LAN bandwidth speed test with a browser dashboard and a raw TCP machine-to-machine tester.",
+                stack: ["Python 3", "http.server", "socketserver", "socket", "JSON"],
+                problem: "Public speedtest sites measure your internet, not your LAN, and there was nothing on the Host-it box to answer how many Mbit/s a device can actually push to or pull from the server. NetPace makes the Host-it machine the test endpoint for any device on the network.",
+                features: ["Browser tests: latency, download and upload at 1, 10 or 100 MB", "Raw TCP tester on a second port for machine-to-machine checks", "CLI client: python3 netpace.py client <ip> [mb]", "Median-of-10 latency, immune to a single lost packet", "Zeros payload so compression never inflates results", "Result history on disk, capped at 500, JSON API at /api/results", "Pure Python stdlib, single file"],
+                usage: `python3 netpace.py serve\n# open http://<host-ip>:5090 from any device and pick a size\npython3 netpace.py client 192.168.1.10 100`,
+                port: "5090 / 5091",
+                limits: ["Measures the slowest link between the two endpoints", "Browser tests carry HTTP overhead; the TCP tester is the cleaner number", "Single-stream: gigabit links may show under wire speed", "Wi-Fi results swing with signal and interference"],
+                future: ["Parallel streams like iperf3", "Scheduled tests with trend graphs", "Per-interface selection"]
             }
         ];
 
