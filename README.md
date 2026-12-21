@@ -5,8 +5,8 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
-## Latest Addition: JobDeck:
->A scheduled command runner with a web dashboard. Interval and daily jobs, run history, per-run logs and timeouts, managed from any device on the LAN.
+## Latest Addition: NetPace:
+>A LAN bandwidth speed test. Latency, download and upload from any device's browser or one CLI command, with a raw TCP machine-to-machine tester and result history.
 ---
 ---
 
