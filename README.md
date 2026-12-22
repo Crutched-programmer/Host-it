@@ -2,7 +2,8 @@
 
 <h1><a href="https://crutched-programmer.github.io/Host-it/">Host-it</a></h1>
 
->A lightweight self-hosted automation system powered by a repurposed old PC.
+>A set of lightweight self-hosting automation systems with clean documentation intended to make use of old PCs. 
+>Each file has the necessary details, code, setup instructions and notes - refer to them and give a new function to your old PC!
 
 ---
 ## Latest Addition: CertForge:
