@@ -1180,6 +1180,18 @@
                 port: "5090 / 5091",
                 limits: ["Measures the slowest link between the two endpoints", "Browser tests carry HTTP overhead; the TCP tester is the cleaner number", "Single-stream: gigabit links may show under wire speed", "Wi-Fi results swing with signal and interference"],
                 future: ["Parallel streams like iperf3", "Scheduled tests with trend graphs", "Per-interface selection"]
+            },
+{
+                id: 25, name: "CertForge", tag: "sys", tagLabel: "System",
+                desc: "Local certificate authority. One root to trust, then mint browser-valid TLS certificates for any hostname or IP on your LAN.",
+                tagline: "Local certificate authority: root CA, SAN cert minting, expiry dashboard and trust steps for every OS.",
+                stack: ["Python 3", "http.server", "openssl CLI", "JSON"],
+                problem: "Every Host-it module serves plain HTTP, so anything typed on the LAN crosses the wire in the clear and every browser shows trust warnings. Public CAs will not issue certificates for .lan names or private IPs. CertForge makes the Host-it box its own certificate authority: one root to trust per device, then browser-valid TLS for any hostname or IP on the network.",
+                features: ["Root CA bootstrap with one command or one click", "Mint SAN certificates via web form or CLI for any hostname and IP mix", "Expiry dashboard with color-coded days-remaining per certificate", "Per-OS trust page: Debian, Fedora, Windows, macOS, Android, iOS", "Download-ready .crt/.key files plus a TLS snippet for any Host-it module", "JSON API at /api/certs", "Python stdlib + openssl CLI only, single file"],
+                usage: `python3 certforge.py init\npython3 certforge.py serve\n# install the root CA from the Trust page, then:\npython3 certforge.py issue hostit --sans hostit.lan,192.168.1.10`,
+                port: "5080",
+                limits: ["Root CA key sits unencrypted on the server", "Trust must be installed manually on every device", "No CRL or OCSP: revocation only removes it from the index", "Private keys download over plain HTTP on the LAN"],
+                future: ["ACME-style auto-enrollment for other Host-it modules", "Client certificates for module auth", "CSR signing on upload", "Per-cert revocation page"]
             }
         ];
 

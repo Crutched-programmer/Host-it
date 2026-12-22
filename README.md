@@ -5,8 +5,8 @@
 >A lightweight self-hosted automation system powered by a repurposed old PC.
 
 ---
-## Latest Addition: NetPace:
->A LAN bandwidth speed test. Latency, download and upload from any device's browser or one CLI command, with a raw TCP machine-to-machine tester and result history.
+## Latest Addition: CertForge:
+>A local certificate authority. One root CA to trust, then mint browser-valid TLS certificates for any hostname or IP on your LAN, with an expiry dashboard.
 ---
 ---
 
