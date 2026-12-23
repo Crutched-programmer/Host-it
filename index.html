@@ -1022,16 +1022,19 @@
                 future: ["AI tagging via local CLIP model", "Mobile upload app", "Album creation"]
             },
             {
-                id: 12, name: "FileVault", tag: "files", tagLabel: "Files",
-                desc: "Self-hosted file vault. Upload via web UI, get a shareable LAN link.",
-                tagline: "Minimal self-hosted file vault with web UI, LAN sharing, and SQLite metadata.",
-                stack: ["Python 3", "Flask", "SQLite", "HTML"],
-                problem: "A simple private file store on LAN without Nextcloud's complexity.",
-                features: ["Web UI file upload", "Shareable LAN download links", "SQLite metadata", "Optional password protection per file", "File expiry settings"],
-                usage: `python3 app.py\n# Access at http://<lan-ip>:5400`,
+                id: 12,
+                name: "FileVault",
+                tag: "files",
+                tagLabel: "Files",
+                desc: "Self-hosted file vault. Virtual folders, MD5 dedup, prefix search and multi-file upload over the LAN.",
+                tagline: "Your old PC as a personal cloud",
+                stack: "Python 3 + Flask + SQLite",
+                problem: "Files pile up in Downloads with no structure, and sharing them around the LAN means chat messages or USB sticks. FileVault gives every file a folder, searchable tags and notes, and a link that works from any device.",
+                features: ["Virtual folder tree over a flat disk", "MD5 dedup: identical uploads are skipped", "Search words + tag:/type:/folder: prefixes, subtree or whole-vault scope", "Multi-file upload with per-file report", "Rename, move, edit tags/notes, delete", "Optional shared-passphrase login", "JSON API + /raw/<id> download links", "/health for Uptime-Board"],
+                usage: "pip install flask\npython3 server.py --port 5400\n# open http://<server-ip>:5400",
                 port: "5400",
-                limits: ["No folder support", "No file versioning", "LAN only"],
-                future: ["Folder upload support", "Versioning", "Public share links with expiry"]
+                limits: ["Delete is permanent: no trash", "Dedup is by content hash: same bytes skip, same name does not", "Plain HTTP without CertForge; login is one shared passphrase", "v2 database starts fresh: re-upload unindexed files"],
+                future: ["Record which device dropped a file", "LAN notifications when a file is dropped", "Trash instead of permanent delete", "Thumbnails for images"]
             },
             {
                 id: 13, name: "GridWatch", tag: "hw", tagLabel: "Hardware",
