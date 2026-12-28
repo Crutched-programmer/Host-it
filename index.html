@@ -1195,6 +1195,18 @@
                 port: "5080",
                 limits: ["Root CA key sits unencrypted on the server", "Trust must be installed manually on every device", "No CRL or OCSP: revocation only removes it from the index", "Private keys download over plain HTTP on the LAN"],
                 future: ["ACME-style auto-enrollment for other Host-it modules", "Client certificates for module auth", "CSR signing on upload", "Per-cert revocation page"]
+            },
+            {
+                id: 26, name: "PullDeck", tag: "files", tagLabel: "Files",
+                desc: "LAN download queue manager. Add URLs from any device, resume across restarts, grab finished files.",
+                tagline: "Download queue manager with pause/resume, HTTP Range resume across restarts and a LAN dashboard.",
+                stack: ["Python 3", "http.server", "urllib.request", "threading", "JSON"],
+                problem: "Big downloads over the LAN mean keeping a browser tab open on one machine and starting over when the connection drops. Public download managers want accounts or an always-on machine. PullDeck turns the Host-it box into the download endpoint: add a URL from any device and the file downloads on the server, resuming across restarts, ready to grab from any device.",
+                features: ["Add URLs from the web dashboard or one CLI command", "Pause, resume, retry, cancel and remove from the dashboard", "HTTP Range resume across restarts via .part files", "Auto-retry when a connection fails before any bytes arrive", "Content-Disposition naming and collision-safe final names", "Size cap per download (default 2 GB)", "Finished files streamed back over the LAN", "JSON API at /api/queue and /health for Uptime-Board", "Pure Python stdlib, single file"],
+                usage: `python3 pulldeck.py serve\n# open http://<host-ip>:5110 and paste a URL\npython3 pulldeck.py add https://example.com/big.iso\npython3 pulldeck.py list`,
+                port: "5110",
+                limits: ["One download at a time by default (MAX_CONCURRENT)", "Resume needs HTTP Range support from the source server", "Auto-retry only fires before any bytes arrive", "No authentication; LAN only, same trade-off as the rest of Host-it"],
+                future: ["Parallel downloads", "aria2 or rclone backend", "Webhook on completion"]
             }
         ];
 
