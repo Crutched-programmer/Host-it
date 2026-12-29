@@ -6,8 +6,8 @@
 >Each file has the necessary details, code, setup instructions and notes - refer to them and give a new function to your old PC!
 
 ---
-## Latest Addition: CertForge:
->A local certificate authority. One root CA to trust, then mint browser-valid TLS certificates for any hostname or IP on your LAN, with an expiry dashboard.
+## Latest Addition: PullDeck:
+>A LAN download queue manager. Add URLs from any device, pause and resume, resume interrupted downloads across restarts, and grab finished files from any device.
 ---
 ---
 
