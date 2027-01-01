@@ -975,16 +975,16 @@
             },
             {
                 id: 8, name: "ClipStack", tag: "util", tagLabel: "Utility",
-                desc: "Clipboard history manager. Every copy saved to SQLite, searchable via TUI.",
-                tagline: "Persistent clipboard history daemon with searchable TUI and SQLite storage.",
-                stack: ["Python 3", "pyperclip", "SQLite", "curses"],
-                problem: "Ctrl+Z can't un-overwrite your clipboard. Records everything you copy — retrieve any past entry instantly.",
-                features: ["Background daemon — captures every clipboard change", "SQLite persistence — survives reboots", "TUI search interface", "Deduplication of consecutive copies", "Configurable history size"],
-                usage: `python3 clipd.py &\npython3 clip.py\npython3 clip.py --search "api key"`,
-                port: null,
-                limits: ["Linux-only (xclip/xsel)", "No image clipboard support", "TUI requires terminal"],
-                future: ["Web UI for LAN access", "Image clipboard support", "Sync via SyncDrop"]
-            },
+                desc: "Clipboard history manager. Every copy saved to SQLite, searchable from a LAN dashboard.",
+                tagline: "Persistent clipboard history with SQLite storage, a web dashboard on :7050 and a terminal TUI.",
+                stack: ["Python 3", "pyperclip", "SQLite", "http.server", "curses"],
+                problem: "Ctrl+Z can't un-overwrite your clipboard. ClipStack records everything you copy — and the v2 rebuild adds a LAN dashboard so you can search and re-copy old clips from any device.",
+                features: ["Background watcher captures every clipboard change", "SQLite persistence — survives reboots", "Web dashboard on :7050 with live search and preview", "Copy and delete clips from any LAN device", "Terminal TUI search interface", "Deduplication of consecutive copies", "Configurable history size (2000 clips)"],
+                usage: `python3 clipstack.py serve\n# dashboard http://<host-ip>:7050\npython3 clipstack.py pick`,
+                port: "7050",
+                limits: ["Text only (no image clipboard)", "Linux X11/WSL via xclip/xsel", "No auth; LAN only", "Substring search"],
+                future: ["Image clipboard support", "Sync via SyncDrop", "Full-text search index"]
+            }
             {
                 id: 9, name: "SyncDrop", tag: "files", tagLabel: "Files",
                 desc: "Bidirectional file sync over LAN via inotify and rsync. Set it once.",
@@ -1207,6 +1207,18 @@
                 port: "5110",
                 limits: ["One download at a time by default (MAX_CONCURRENT)", "Resume needs HTTP Range support from the source server", "Auto-retry only fires before any bytes arrive", "No authentication; LAN only, same trade-off as the rest of Host-it"],
                 future: ["Parallel downloads", "aria2 or rclone backend", "Webhook on completion"]
+            },
+            {
+                id: 27, name: "QRDrop", tag: "lan", tagLabel: "LAN",
+                desc: "Scan-to-open LAN sharing. Text, links, Wi-Fi join codes, contacts and files, each with a QR code and a short link.",
+                tagline: "Phone-friendly sharing: QR codes and short links with TTLs, one-shot drops and a live dashboard.",
+                stack: ["Python 3", "http.server", "qrcode", "threading", "JSON"],
+                problem: "Getting a link, a Wi-Fi password, a contact or a file from a computer to a phone still means messaging yourself, typing long URLs or uploading to the cloud. QRDrop turns the Host-it box into the sharing endpoint: create a drop and scan its QR with any phone camera to open it natively.",
+                features: ["Five drop kinds: text, link, Wi-Fi join, contact and file", "Wi-Fi drops encode the WIFI: URI so camera apps join directly", "Contact drops encode the vCard or fall back to a .vcf download", "TTLs from 5 minutes to 7 days plus one-shot drops", "50 MB file uploads with original filenames", "Dashboard with live QR thumbnails, counters and delete", "CLI including an ASCII QR in the terminal", "State survives restarts, expired drops auto-reaped", "Single file, stdlib + qrcode only"],
+                usage: `python3 qrdrop.py serve\n# open http://<host-ip>:5120\npython3 qrdrop.py wifi --ssid HomeNet --password s3cret\npython3 qrdrop.py file ./report.pdf --oneshot`,
+                port: "5120",
+                limits: ["No authentication; LAN only", "HTTP only; camera scanning depends on WIFI:/vCard support", "Text drops open a short link, so phones need LAN access", "qrcode package required for QR images"],
+                future: ["HTTPS with CertForge certificates", "Printable QR sheet for the fridge", "Camera upload from the phone page"]
             }
         ];
 
