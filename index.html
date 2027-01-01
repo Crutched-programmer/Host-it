@@ -1207,6 +1207,18 @@
                 port: "5110",
                 limits: ["One download at a time by default (MAX_CONCURRENT)", "Resume needs HTTP Range support from the source server", "Auto-retry only fires before any bytes arrive", "No authentication; LAN only, same trade-off as the rest of Host-it"],
                 future: ["Parallel downloads", "aria2 or rclone backend", "Webhook on completion"]
+            },
+            {
+                id: 27, name: "QRDrop", tag: "lan", tagLabel: "LAN",
+                desc: "Scan-to-open LAN sharing. Text, links, Wi-Fi join codes, contacts and files, each with a QR code and a short link.",
+                tagline: "Phone-friendly sharing: QR codes and short links with TTLs, one-shot drops and a live dashboard.",
+                stack: ["Python 3", "http.server", "qrcode", "threading", "JSON"],
+                problem: "Getting a link, a Wi-Fi password, a contact or a file from a computer to a phone still means messaging yourself, typing long URLs or uploading to the cloud. QRDrop turns the Host-it box into the sharing endpoint: create a drop and scan its QR with any phone camera to open it natively.",
+                features: ["Five drop kinds: text, link, Wi-Fi join, contact and file", "Wi-Fi drops encode the WIFI: URI so camera apps join directly", "Contact drops encode the vCard or fall back to a .vcf download", "TTLs from 5 minutes to 7 days plus one-shot drops", "50 MB file uploads with original filenames", "Dashboard with live QR thumbnails, counters and delete", "CLI including an ASCII QR in the terminal", "State survives restarts, expired drops auto-reaped", "Single file, stdlib + qrcode only"],
+                usage: `python3 qrdrop.py serve\n# open http://<host-ip>:5120\npython3 qrdrop.py wifi --ssid HomeNet --password s3cret\npython3 qrdrop.py file ./report.pdf --oneshot`,
+                port: "5120",
+                limits: ["No authentication; LAN only", "HTTP only; camera scanning depends on WIFI:/vCard support", "Text drops open a short link, so phones need LAN access", "qrcode package required for QR images"],
+                future: ["HTTPS with CertForge certificates", "Printable QR sheet for the fridge", "Camera upload from the phone page"]
             }
         ];
 

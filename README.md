@@ -6,8 +6,8 @@
 >Each file has the necessary details, code, setup instructions and notes - refer to them and give a new function to your old PC!
 
 ---
-## Latest Addition: PullDeck:
->A LAN download queue manager. Add URLs from any device, pause and resume, resume interrupted downloads across restarts, and grab finished files from any device.
+## Latest Addition: QRDrop:
+>Scan-to-open LAN sharing. Share text, links, Wi-Fi join codes, contacts and files from the server to any phone with a QR code and a short link.
 ---
 ---
 
