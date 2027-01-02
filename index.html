@@ -1219,6 +1219,18 @@
                 port: "5120",
                 limits: ["No authentication; LAN only", "HTTP only; camera scanning depends on WIFI:/vCard support", "Text drops open a short link, so phones need LAN access", "qrcode package required for QR images"],
                 future: ["HTTPS with CertForge certificates", "Printable QR sheet for the fridge", "Camera upload from the phone page"]
+            },
+            {
+                id: 28, name: "FeedDeck", tag: "util", tagLabel: "Utility",
+                desc: "Self-hosted RSS/Atom reader. Subscribe once, read from any device on the LAN.",
+                tagline: "Background-polled RSS/Atom reader with unread, stars, search and OPML import. Single file, stdlib only.",
+                stack: ["Python 3", "http.server", "SQLite", "xml.etree", "Vanilla JS"],
+                problem: "Feed readers went cloud-first: accounts, algorithms deciding the order, and your reading history on someone else's server. FeedDeck keeps subscriptions, read state and stars in a local SQLite file on your own hardware, readable from any device in the house.",
+                features: ["RSS 2.0, Atom and RSS 1.0 (RDF) parsing", "Background poller with per-feed intervals and conditional GETs (ETag / If-Modified-Since)", "Unread, starred and all filters with per-feed unread counts", "Search over titles and summaries", "OPML import from any other reader", "Click-through marking, star toggle, mark all read", "SQLite state in ~/.feeddeck survives restarts", "CLI: add, list, fetch, OPML import", "/health endpoint for Uptime-Board"],
+                usage: `python3 feeddeck.py serve\npython3 feeddeck.py add https://example.com/feed.xml\npython3 feeddeck.py list\npython3 feeddeck.py import subscriptions.opml`,
+                port: "5140",
+                limits: ["HTTP(S) feeds only, no authenticated or cookie-gated feeds", "Summaries are snippets, the dashboard links out for the full article", "Polling only: no push (WebSub)", "Single shared inbox, no per-user accounts"],
+                future: ["HTTPS via CertForge", "Per-feed folders or tags", "Full-text cache of article bodies", "OPML export"]
             }
         ];
 

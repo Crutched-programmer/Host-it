@@ -6,8 +6,8 @@
 >Each file has the necessary details, code, setup instructions and notes - refer to them and give a new function to your old PC!
 
 ---
-## Latest Addition: QRDrop:
->Scan-to-open LAN sharing. Share text, links, Wi-Fi join codes, contacts and files from the server to any phone with a QR code and a short link.
+## Latest Addition: FeedDeck:
+>A self-hosted RSS/Atom reader. Subscribe once, poll in the background, read and star from any device on the LAN.
 ---
 ---
 

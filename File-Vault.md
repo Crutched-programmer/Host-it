@@ -5,6 +5,8 @@
 FileVault v2 — a self-hosted file vault for the LAN. Upload files from any device, organise them into a virtual folder tree, find them again with search, and download them from any other device. Your old PC becomes a personal cloud.
 
 > Version 2 rewrite. The old doc shipped a "minimal starter" whose code did not match its prose. This version implements what it describes: folders, search, dedup, a working UI, and port 5400 to match the site tile.
+>
+> Device menu update: uploads now record which device dropped each file (a typed label, or the device hostname resolved from its IP), and a Devices section in the sidebar filters the vault by device.
 
 ## The problem it solves
 
@@ -19,6 +21,7 @@ Files pile up in Downloads with no structure. Sharing them around the LAN means 
 - Scope switch per search: current folder + subfolders, or the whole vault
 - Rename, move, edit tags/notes, delete (files and folders)
 - Automatic category detection (image, video, audio, document, archive, code) from the extension
+- Device menu: uploads record the dropping device (typed label or auto hostname from its IP), with a sidebar Devices filter and a `device:` search prefix
 - Optional shared-passphrase login (`--password`)
 - JSON API and `/raw/<id>` download links, so other Host-it modules can use the vault
 - `/health` endpoint for Uptime-Board
@@ -90,7 +93,9 @@ CREATE TABLE IF NOT EXISTS files (
     tags TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     created REAL NOT NULL,
-    updated REAL NOT NULL
+    updated REAL NOT NULL,
+    device TEXT NOT NULL DEFAULT '',
+    device_auto INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -113,6 +118,12 @@ def init_db():
     os.makedirs(VAULT_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
+    # migration: add device columns to a pre-device database
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
+    if "device" not in cols:
+        conn.execute("ALTER TABLE files ADD COLUMN device TEXT NOT NULL DEFAULT ''")
+    if "device_auto" not in cols:
+        conn.execute("ALTER TABLE files ADD COLUMN device_auto INTEGER NOT NULL DEFAULT 0")
     conn.commit()
     conn.close()
 
@@ -203,9 +214,27 @@ def categorize(name):
     return "other"
 
 
+# ---------- devices ----------
+DEVICE_TTL = 3600          # seconds a resolved device name is cached
+DEVICE_CACHE = {}          # ip -> (name, resolved_at)
+
+
+def auto_device(ip):
+    """Best-effort hostname for an uploader IP; falls back to the IP itself."""
+    hit = DEVICE_CACHE.get(ip)
+    if hit and time.time() - hit[1] < DEVICE_TTL:
+        return hit[0]
+    try:
+        name = socket.gethostbyaddr(ip)[0].split(".")[0]
+    except (OSError, IndexError):
+        name = ip
+    DEVICE_CACHE[ip] = (name, time.time())
+    return name
+
+
 # ---------- search ----------
 def search_where(folder, scope, q):
-    """Words are ANDed over name/tags/notes. tag:/type:/folder: are exact filters."""
+    """Words are ANDed over name/tags/notes. tag:/type:/folder:/device: are filters."""
     clauses, params = [], []
     if scope != "vault" and folder:
         clauses.append("(folder = ? OR folder LIKE ?)")
@@ -221,6 +250,9 @@ def search_where(folder, scope, q):
             f = clean_path(tok[7:]) or ""
             clauses.append("(folder = ? OR folder LIKE ?)")
             params += [f, (f + "/%") if f else "%"]
+        elif tok.startswith("device:") and len(tok) > 7:
+            clauses.append("device = ?")
+            params.append(tok[7:])
         else:
             like = f"%{tok}%"
             clauses.append("(name LIKE ? OR tags LIKE ? OR notes LIKE ?)")
@@ -248,6 +280,15 @@ def tree():
     return jsonify({"folders": paths, "counts": counts})
 
 
+@app.get("/api/devices")
+def devices():
+    db = get_db()
+    rows = db.execute(
+        "SELECT device, COUNT(*) AS n, SUM(device_auto) AS autos FROM files"
+        " WHERE device != '' GROUP BY device ORDER BY n DESC, device").fetchall()
+    return jsonify({"devices": [dict(r) for r in rows]})
+
+
 @app.get("/api/list")
 def list_files():
     folder = clean_path(request.args.get("folder", ""))
@@ -255,20 +296,26 @@ def list_files():
         return jsonify({"error": "bad folder"}), 400
     q = (request.args.get("q") or "").strip()
     scope = request.args.get("scope", "subtree")
+    device = (request.args.get("device") or "").strip()
     db = get_db()
+    clauses, params = [], []
+    if device:
+        clauses.append("device = ?")
+        params.append(device)
     if q:
-        where, params = search_where(folder, scope, q)
-        rows = db.execute(
-            f"SELECT * FROM files WHERE {where} ORDER BY updated DESC LIMIT {SEARCH_LIMIT}",
-            params).fetchall()
-    elif folder:
-        rows = db.execute(
-            "SELECT * FROM files WHERE folder=? ORDER BY updated DESC LIMIT ?",
-            (folder, SEARCH_LIMIT)).fetchall()
-    else:
-        rows = db.execute(
-            "SELECT * FROM files WHERE folder='' ORDER BY updated DESC LIMIT ?",
-            (SEARCH_LIMIT,)).fetchall()
+        where, sparams = search_where(folder, scope, q)
+        clauses.append("(" + where + ")")
+        params += sparams
+    elif not device:
+        if folder:
+            clauses.append("(folder = ? OR folder LIKE ?)")
+            params += [folder, folder + "/%"]
+        else:
+            clauses.append("folder = ''")
+    where = " AND ".join(clauses) or "1=1"
+    rows = db.execute(
+        f"SELECT * FROM files WHERE {where} ORDER BY updated DESC LIMIT {SEARCH_LIMIT}",
+        params).fetchall()
     return jsonify({"files": [dict(r) for r in rows]})
 
 
@@ -279,6 +326,13 @@ def upload():
         return jsonify({"error": "bad folder"}), 400
     if folder and folder not in folder_set():
         return jsonify({"error": "folder does not exist"}), 404
+    typed = (request.form.get("device") or "").strip()[:64]
+    if typed:
+        device, auto = typed, 0
+    else:
+        fwd = request.headers.get("X-Forwarded-For", "") or ""
+        ip = (fwd.split(",")[0].strip() if fwd else (request.remote_addr or "?")) or "?"
+        device, auto = auto_device(ip), 1
     db = get_db()
     report = []
     for f in request.files.getlist("files"):
@@ -294,9 +348,10 @@ def upload():
             out.write(data)
         now = time.time()
         cur = db.execute(
-            "INSERT INTO files (name, folder, stored, sha, size, category, created, updated)"
-            " VALUES (?,?,?,?,?,?,?,?)",
-            (safe_name(original), folder, stored, sha, len(data), categorize(original), now, now))
+            "INSERT INTO files (name, folder, stored, sha, size, category, device, device_auto, created, updated)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (safe_name(original), folder, stored, sha, len(data), categorize(original),
+             device, auto, now, now))
         report.append({"name": original, "status": "ok", "id": cur.lastrowid})
     db.commit()
     return jsonify({"report": report})
@@ -469,6 +524,7 @@ PAGE = """<!doctype html>
   .frow:hover { background:#222; }
   .frow.sel { background:#1e3a8a; }
   .fbtns { display:flex; gap:4px; padding:8px 6px 0; flex-wrap:wrap; }
+  .devhd { color:#9ca3af; font-size:.72rem; margin:16px 6px 4px; text-transform:uppercase; letter-spacing:.05em; }
   main { flex:1; padding:20px; min-width:0; }
   #crumb { font-size:1.1rem; font-weight:600; margin-bottom:12px; word-break:break-all; }
   .toolbar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
@@ -496,6 +552,8 @@ PAGE = """<!doctype html>
     <button onclick="renameFolder()">Rename</button>
     <button onclick="deleteFolder()">Delete</button>
   </div>
+  <div class="devhd">Devices</div>
+  <div id="devices"></div>
 </aside>
 <main>
   <div id="crumb">/</div>
@@ -508,11 +566,12 @@ PAGE = """<!doctype html>
   </div>
   <div class="toolbar">
     <input id="pick" type="file" multiple>
+    <input id="device" type="text" placeholder="Your device name (optional)" style="flex:0 1 190px">
     <button onclick="doUpload()">Upload to /<span id="upfolder"></span></button>
   </div>
   <div id="report"></div>
   <table>
-    <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Tags</th><th>Notes</th><th>Updated</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Device</th><th>Tags</th><th>Notes</th><th>Updated</th><th></th></tr></thead>
     <tbody id="files"></tbody>
   </table>
 </main>
@@ -524,6 +583,8 @@ const fmtTime = t => new Date(t*1000).toLocaleString();
 
 let current = '';
 let folders = [''];
+let device = '';
+let devices = [];
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -548,18 +609,31 @@ async function loadTree() {
   $('#upfolder').textContent = current;
 }
 
-function selectFolder(i) { current = folders[i]; loadTree(); loadFiles(); }
+function selectFolder(i) { current = folders[i]; device = ''; loadTree(); loadDevices(); loadFiles(); }
+
+function selectDevice(i) { device = devices[i] ? devices[i].device : ''; current = ''; loadTree(); loadDevices(); loadFiles(); }
+
+async function loadDevices() {
+  const r = await api('/api/devices');
+  devices = r.devices || [];
+  $('#devices').innerHTML = devices.map((d, i) =>
+    `<div class="frow${d.device === device ? ' sel' : ''}" onclick="selectDevice(${i})">` +
+    `<span>${esc(d.device)}</span><span class="meta">${d.n}</span></div>`).join('');
+}
 
 async function loadFiles() {
   const q = $('#q').value.trim();
   const scope = $('#scope').value;
-  const r = await api('/api/list?folder=' + encodeURIComponent(current)
-    + '&q=' + encodeURIComponent(q) + '&scope=' + scope);
-  $('#crumb').textContent = '/' + current;
+  let url = '/api/list?folder=' + encodeURIComponent(current)
+    + '&q=' + encodeURIComponent(q) + '&scope=' + scope;
+  if (device) url += '&device=' + encodeURIComponent(device);
+  const r = await api(url);
+  $('#crumb').textContent = device ? ('device: ' + device) : ('/' + current);
   $('#files').innerHTML = r.files.map(f => `<tr>
     <td><a href="/raw/${f.id}" download>${esc(f.name)}</a></td>
     <td>${esc(f.category)}</td>
     <td>${fmtSize(f.size)}</td>
+    <td class="meta">${esc(f.device || '')}${f.device_auto ? ' (auto)' : ''}</td>
     <td>${esc(f.tags)}</td>
     <td>${esc(f.notes)}</td>
     <td class="meta">${fmtTime(f.updated)}</td>
@@ -569,7 +643,7 @@ async function loadFiles() {
       <button onclick="moveFile(${f.id})">Move</button>
       <button onclick="deleteFile(${f.id})">Delete</button>
     </td></tr>`).join('')
-    || '<tr><td colspan="7" class="meta">Nothing here yet.</td></tr>';
+    || '<tr><td colspan="8" class="meta">Nothing here yet.</td></tr>';
 }
 
 async function newFolder() {
@@ -605,6 +679,9 @@ async function doUpload() {
   const fd = new FormData();
   for (const f of input.files) fd.append('files', f);
   fd.append('folder', current);
+  const dev = $('#device').value.trim();
+  fd.append('device', dev);
+  if (dev) { try { localStorage.setItem('fv_device', dev); } catch (e) {} }
   const r = await (await fetch('/upload', {method: 'POST', body: fd})).json();
   $('#report').innerHTML = (r.report || []).map(x =>
     x.status === 'ok'
@@ -649,7 +726,8 @@ let deb;
 $('#q').oninput = () => { clearTimeout(deb); deb = setTimeout(loadFiles, 200); };
 $('#scope').onchange = loadFiles;
 
-loadTree(); loadFiles();
+try { $('#device').value = localStorage.getItem('fv_device') || ''; } catch (e) {}
+loadTree(); loadDevices(); loadFiles();
 </script>
 </body></html>
 """
@@ -740,7 +818,8 @@ sudo systemctl enable --now filevault
 2. **Upload**: pick the destination folder, choose one or more files, click Upload. Each file gets a report line: saved, or skipped as a duplicate of an existing file.
 3. **Search**: type in the search box. Plain words match name, tags or notes (all words must match). Filters: `tag:receipts`, `type:document`, `folder:work`. The scope select chooses between the current folder + subfolders and the whole vault.
 4. **Per file**: click the name to download, Rename to change the name, Tags to edit tags and notes, Move to change folder, Delete to remove permanently.
-5. **From other modules**: `GET /api/list?folder=work&q=tag:receipts`, `GET /api/file/<id>` for metadata, `GET /raw/<id>` for the bytes, `POST /upload` (multipart, field `files`, plus `folder`) to add files over HTTP.
+5. **Devices**: every upload records the device that dropped it. Type your device name in the upload bar (it is remembered in your browser), or leave it empty and FileVault resolves the hostname from your IP, falling back to the IP itself. The sidebar Devices section lists every device with file counts; click one to browse everything it dropped across the vault (click a folder to go back to folder browsing). `device:phone` also works as a search filter, and `GET /api/devices` lists them for other modules.
+6. **From other modules**: `GET /api/list?folder=work&q=tag:receipts`, `GET /api/list?device=phone`, `GET /api/file/<id>` for metadata, `GET /raw/<id>` for the bytes, `POST /upload` (multipart, field `files`, plus `folder` and optional `device`) to add files over HTTP.
 
 ## Things to customize
 
@@ -752,6 +831,7 @@ At the top of `server.py` (CLI flags override the first four):
 - `PASSWORD = ""` — shared passphrase; empty means open to the LAN (`--password`)
 - `SEARCH_LIMIT = 500` — maximum rows returned per list/search call
 - `CATEGORY_EXTS` — extension to category map; add your own types
+- `DEVICE_TTL = 3600` — seconds a reverse-DNS device name is cached before it is looked up again
 
 ## Limitations
 
@@ -760,6 +840,7 @@ At the top of `server.py` (CLI flags override the first four):
 - Search is substring matching, not fuzzy; `tag:` filters are substring matches on the tags field, not exact tag equality.
 - Folders are virtual: the disk stays flat, so backing up means copying `vault/` and `filevault.db` together.
 - Login is one shared passphrase with in-memory sessions: a restart logs everyone out, and there are no per-user accounts.
+- Device labels are recorded per upload and cannot be renamed afterwards; devices whose IP does not resolve in reverse DNS fall back to showing their IP address.
 - Plain HTTP. Use CertForge to put it behind HTTPS on the LAN.
 - Version 2 starts a fresh database: the old `File-Vault.db` is not read, and files already sitting in `vault/` from v1 are not indexed. Re-upload anything you want indexed.
 
@@ -768,5 +849,7 @@ At the top of `server.py` (CLI flags override the first four):
 - Migration from v1: v2 uses `filevault.db` and starts empty. Keep the old database file as a backup; re-upload files you want in the new index.
 - Disk layout: `vault/` holds blobs named `<token>_<original name>`; the original display name, folder, tags and notes live only in the database.
 - Uptime-Board can poll `http://<server-ip>:5400/health`.
+- Device columns are added to an existing `filevault.db` automatically on first start; files uploaded before this update keep an empty device until they are re-uploaded.
+- `GET /api/devices` returns `{"devices": [{"device": name, "n": count, "autos": auto-detected count}]}` for other Host-it modules.
 - The old doc's code used port 6060; v2 uses 5400 to match the site tile.
 - Renaming a folder rewrites the path prefix over the folders and files tables in one transaction, so nested contents move with it.
